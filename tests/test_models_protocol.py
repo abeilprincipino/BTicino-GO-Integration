@@ -55,6 +55,7 @@ class ModelsTest(unittest.TestCase):
                 "voicemail": {"enabled": False},
                 "system_control": {
                     "reboot_enabled": True,
+                    "wifi": {"interface": "wlan0", "power_save": False, "choice": "off"},
                     "services": {"dropbear": {"enabled": True, "exposed": True}},
                     "update": {
                         "enabled": True,
@@ -76,12 +77,18 @@ class ModelsTest(unittest.TestCase):
         self.assertTrue(state.muted)
         self.assertFalse(state.voicemail_enabled)
         self.assertTrue(state.reboot_enabled)
+        self.assertIs(state.wifi_power_save, False)
         self.assertEqual(state.services[0].name, "dropbear")
         self.assertEqual(state.update.installed_version, "3.0.0")
         self.assertEqual(state.update.latest_version, "3.1.0")
         self.assertEqual(state.update.staged_version, "3.1.0")
         self.assertTrue(state.update.restart_required)
         self.assertEqual(state.model, "C300X")
+
+    def test_state_without_wifi_has_no_power_save(self) -> None:
+        state = CompanionState.from_dict({"system_control": {"reboot_enabled": False}})
+
+        self.assertIsNone(state.wifi_power_save)
 
     def test_state_uses_pushed_diagnostics_metadata(self) -> None:
         state = CompanionState.from_dict(

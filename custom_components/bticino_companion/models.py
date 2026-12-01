@@ -170,6 +170,7 @@ class CompanionState:
     entrypoints: tuple[Entrypoint, ...] = ()
     muted: bool = False
     voicemail_enabled: bool | None = None
+    wifi_power_save: bool | None = None
     reboot_enabled: bool = False
     services: tuple[SystemService, ...] = ()
     update: UpdateInfo = UpdateInfo()
@@ -206,6 +207,7 @@ class CompanionState:
         diagnostics = Diagnostics.from_dict(mapping_at(payload, "diagnostics"))
         update_payload = mapping_at(system_control, "update") or mapping_at(system, "update")
         services_payload = mapping_at(system_control, "services") or mapping_at(system, "services")
+        wifi = mapping_at(system_control, "wifi")
         entrypoints = _entrypoints(payload)
         return cls(
             revision=revision if isinstance(revision, int) else 0,
@@ -218,6 +220,7 @@ class CompanionState:
             entrypoints=entrypoints,
             muted=bool(audio.get("muted", payload.get("muted", False))),
             voicemail_enabled=_optional_bool(voicemail.get("enabled", payload.get("voicemail_enabled"))),
+            wifi_power_save=_optional_bool(wifi.get("power_save")),
             reboot_enabled=bool(system_control.get("reboot_enabled", system.get("reboot_enabled", False))),
             services=_services(services_payload),
             update=UpdateInfo(
