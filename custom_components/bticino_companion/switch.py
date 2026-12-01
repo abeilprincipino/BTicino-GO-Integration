@@ -78,3 +78,23 @@ class CompanionVoicemailSwitch(_CompanionSwitch):
     async def async_turn_off(self, **kwargs: Any) -> None:
         del kwargs
         await self._client.async_set_voicemail_enabled(False)
+
+
+class CompanionWiFiPowerSaveSwitch(_CompanionSwitch):
+    """Power save of the intercom's Wi-Fi; the companion saves the choice and keeps it applied."""
+
+    def __init__(self, entry: ConfigEntry, coordinator: CompanionCoordinator, client) -> None:
+        super().__init__(entry, coordinator, "wifi_power_save", "Wi-Fi power save", "mdi:wifi-cog")
+        self._client = client
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.coordinator.data and self.coordinator.data.wifi_power_save)
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        del kwargs
+        await self._client.async_set_wifi_power_save(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        del kwargs
+        await self._client.async_set_wifi_power_save(False)

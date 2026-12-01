@@ -124,7 +124,7 @@ class DynamicEntityManager:
         from .button import CompanionEntrypointButton, CompanionRebootButton, CompanionServiceRestartButton
         from .camera import CompanionEntrypointCamera
         from .image import CompanionRingSnapshotImage
-        from .switch import CompanionVoicemailSwitch
+        from .switch import CompanionVoicemailSwitch, CompanionWiFiPowerSaveSwitch
         from .update import CompanionUpdate
 
         desired: list[_DesiredEntity] = []
@@ -201,6 +201,14 @@ class DynamicEntityManager:
                     "switch",
                     f"{self._entry.unique_id}_voicemail",
                     lambda: CompanionVoicemailSwitch(self._entry, self._coordinator, self._client),
+                )
+            )
+        if state.wifi_power_save is not None:
+            desired.append(
+                _DesiredEntity(
+                    "switch",
+                    f"{self._entry.unique_id}_wifi_power_save",
+                    lambda: CompanionWiFiPowerSaveSwitch(self._entry, self._coordinator, self._client),
                 )
             )
         if state.update.enabled and state.update.exposed:

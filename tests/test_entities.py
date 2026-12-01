@@ -26,7 +26,7 @@ try:
     from bticino_companion.dynamic_entities import DynamicEntityManager
     from bticino_companion.image import CompanionRingSnapshotImage
     from bticino_companion.models import CompanionState, Diagnostics, Entrypoint, SystemService, UpdateInfo
-    from bticino_companion.switch import CompanionMuteSwitch, CompanionVoicemailSwitch
+    from bticino_companion.switch import CompanionMuteSwitch, CompanionVoicemailSwitch, CompanionWiFiPowerSaveSwitch
     from bticino_companion.update import CompanionUpdate
 except ImportError as err:
     if "homeassistant" not in str(err):
@@ -44,6 +44,7 @@ class _MockEntry:
         self.runtime_data.client.async_unlock_entrypoint = AsyncMock()
         self.runtime_data.client.async_set_muted = AsyncMock()
         self.runtime_data.client.async_set_voicemail_enabled = AsyncMock()
+        self.runtime_data.client.async_set_wifi_power_save = AsyncMock()
         self.runtime_data.client.async_install_update = AsyncMock()
         self.runtime_data.client.async_reboot = AsyncMock()
         self.runtime_data.client.async_restart_service = AsyncMock()
@@ -183,6 +184,21 @@ class TypedControlTest(unittest.IsolatedAsyncioTestCase):
             CompanionState.from_dict({"intercom_unavailable": "firmware_reload"}).intercom_unavailable,
             "firmware_reload",
         )
+
+    async def test_wifi_power_save_uses_typed_rest_client(self) -> None:
+        entry = _MockEntry()
+        coordinator = _coordinator(_state(wifi_power_save=False))
+
+        switch = CompanionWiFiPowerSaveSwitch(entry, coordinator, entry.runtime_data.client)
+        self.assertFalse(switch.is_on)
+        self.assertEqual(switch.unique_id, "device-123_wifi_power_save")
+        self.assertEqual(switch.entity_category, EntityCategory.CONFIG)
+
+        await switch.async_turn_off()
+        await switch.async_turn_on()
+
+        entry.runtime_data.client.async_set_wifi_power_save.assert_any_await(False)
+        entry.runtime_data.client.async_set_wifi_power_save.assert_any_await(True)
 
     async def test_update_uses_typed_rest_client(self) -> None:
         entry = _MockEntry()
@@ -662,6 +678,16 @@ class DynamicEntityManagerTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual([entity.unique_id for entity in desired], ["device-123_restart_dropbear"])
         self.assertIsInstance(desired[0].create(), CompanionServiceRestartButton)
+
+    async def test_wifi_power_save_switch_only_with_a_wifi_interface(self) -> None:
+        entry = _MockEntry()
+        manager = DynamicEntityManager(MagicMock(), entry, _coordinator(), entry.runtime_data.client)
+
+        self.assertEqual(manager._desired_entities(_state()), ())
+
+        desired = manager._desired_entities(_state(wifi_power_save=True))
+        self.assertEqual([entity.unique_id for entity in desired], ["device-123_wifi_power_save"])
+        self.assertIsInstance(desired[0].create(), CompanionWiFiPowerSaveSwitch)
 
     async def test_reconciles_entrypoint_capability_changes_and_readd(self) -> None:
         entry = _MockEntry()
