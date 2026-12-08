@@ -29,6 +29,8 @@ from .const import (
     API_PATH_UPDATE_INSTALL,
     API_PATH_VOICEMAIL_DISABLE,
     API_PATH_VOICEMAIL_ENABLE,
+    API_PATH_WIFI_POWER_SAVE_DISABLE,
+    API_PATH_WIFI_POWER_SAVE_ENABLE,
     API_PATH_WEBRTC_WS,
 )
 
@@ -151,6 +153,11 @@ class CompanionApiClient:
     async def async_set_voicemail_enabled(self, enabled: bool) -> dict[str, Any]:
         return await self._async_request(
             "POST", API_PATH_VOICEMAIL_ENABLE if enabled else API_PATH_VOICEMAIL_DISABLE, auth=True
+        )
+
+    async def async_set_wifi_power_save(self, enabled: bool) -> dict[str, Any]:
+        return await self._async_request(
+            "POST", API_PATH_WIFI_POWER_SAVE_ENABLE if enabled else API_PATH_WIFI_POWER_SAVE_DISABLE, auth=True
         )
 
     async def async_install_update(self) -> dict[str, Any]:

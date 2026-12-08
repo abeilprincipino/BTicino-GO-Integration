@@ -17,6 +17,7 @@ sys.path.insert(0, str(COMPONENT_PATH))
 
 try:
     from homeassistant.const import EntityCategory
+    from bticino_companion.binary_sensor import CompanionRingingBinarySensor
     from bticino_companion.button import CompanionEntrypointButton, CompanionRebootButton, CompanionServiceRestartButton
     from bticino_companion.camera import CompanionEntrypointCamera
     from bticino_companion.clip_archive import ArchivedClip
@@ -25,7 +26,7 @@ try:
     from bticino_companion.dynamic_entities import DynamicEntityManager
     from bticino_companion.image import CompanionRingSnapshotImage
     from bticino_companion.models import CompanionState, Diagnostics, Entrypoint, SystemService, UpdateInfo
-    from bticino_companion.switch import CompanionMuteSwitch, CompanionVoicemailSwitch
+    from bticino_companion.switch import CompanionMuteSwitch, CompanionVoicemailSwitch, CompanionWiFiPowerSaveSwitch
     from bticino_companion.update import CompanionUpdate
 except ImportError as err:
     if "homeassistant" not in str(err):
@@ -43,6 +44,7 @@ class _MockEntry:
         self.runtime_data.client.async_unlock_entrypoint = AsyncMock()
         self.runtime_data.client.async_set_muted = AsyncMock()
         self.runtime_data.client.async_set_voicemail_enabled = AsyncMock()
+        self.runtime_data.client.async_set_wifi_power_save = AsyncMock()
         self.runtime_data.client.async_install_update = AsyncMock()
         self.runtime_data.client.async_reboot = AsyncMock()
         self.runtime_data.client.async_restart_service = AsyncMock()
@@ -142,6 +144,61 @@ class TypedControlTest(unittest.IsolatedAsyncioTestCase):
         entry.runtime_data.client.async_set_muted.assert_any_await(False)
         entry.runtime_data.client.async_set_voicemail_enabled.assert_any_await(True)
         entry.runtime_data.client.async_set_voicemail_enabled.assert_any_await(False)
+
+    async def test_intercom_entities_are_unavailable_while_the_intercom_restarts(self) -> None:
+        entry = _MockEntry()
+        main = Entrypoint.from_dict(
+            {
+                "id": "main",
+                "label": "Main Gate",
+                "capabilities": {"stream": True, "unlock": True},
+                "availability": {"unlock": True},
+            }
+        )
+        coordinator = _coordinator(_state(entrypoints=(main,)))
+        client = entry.runtime_data.client
+        needs_intercom = [
+            CompanionEntrypointButton(entry, coordinator, client, "main", "Main Gate"),
+            CompanionEntrypointCamera(entry, coordinator, client, "main", "Main Gate"),
+            CompanionMuteSwitch(entry, coordinator, client),
+            CompanionVoicemailSwitch(entry, coordinator, client),
+            CompanionRingingBinarySensor(entry, coordinator),
+        ]
+        reboot = CompanionRebootButton(entry, coordinator, client)
+
+        for entity in needs_intercom:
+            self.assertTrue(entity.available, type(entity).__name__)
+
+        coordinator.data = _state(entrypoints=(main,), intercom_unavailable="firmware_reload")
+
+        for entity in needs_intercom:
+            self.assertFalse(entity.available, type(entity).__name__)
+
+        # The Companion itself still answers: what does not go through the
+        # intercom stays available.
+        self.assertTrue(reboot.available)
+
+    def test_state_reads_the_intercom_unavailable_reason(self) -> None:
+        self.assertIsNone(CompanionState.from_dict({}).intercom_unavailable)
+        self.assertEqual(
+            CompanionState.from_dict({"intercom_unavailable": "firmware_reload"}).intercom_unavailable,
+            "firmware_reload",
+        )
+
+    async def test_wifi_power_save_uses_typed_rest_client(self) -> None:
+        entry = _MockEntry()
+        coordinator = _coordinator(_state(wifi_power_save=False))
+
+        switch = CompanionWiFiPowerSaveSwitch(entry, coordinator, entry.runtime_data.client)
+        self.assertFalse(switch.is_on)
+        self.assertEqual(switch.unique_id, "device-123_wifi_power_save")
+        self.assertEqual(switch.entity_category, EntityCategory.CONFIG)
+
+        await switch.async_turn_off()
+        await switch.async_turn_on()
+
+        entry.runtime_data.client.async_set_wifi_power_save.assert_any_await(False)
+        entry.runtime_data.client.async_set_wifi_power_save.assert_any_await(True)
 
     async def test_update_uses_typed_rest_client(self) -> None:
         entry = _MockEntry()
@@ -452,9 +509,9 @@ class TypedControlTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             camera.extra_state_attributes["bticino_unlocks"],
             [
-                {"id": "main", "label": "Ingresso"},
-                {"id": "luci", "label": "Luci"},
-                {"id": "cancello", "label": "cancello"},
+                {"id": "main", "label": "Ingresso", "camera": True},
+                {"id": "luci", "label": "Luci", "camera": False},
+                {"id": "cancello", "label": "cancello", "camera": False},
             ],
         )
 
@@ -586,6 +643,7 @@ class CameraRingClipAttributeTest(unittest.IsolatedAsyncioTestCase):
 
         archive.async_list.assert_awaited_once_with("main", 5)
         self.assertEqual(clips[0], {
+            "id": "2026-10-26_09-30-00.mp4",
             "recorded_at": recorded.isoformat(),
             "url": "/media/local/2026-10-26_09-30-00.mp4?authSig=token-1",
             "poster_url": "/media/local/2026-10-26_09-30-00.jpg?authSig=token-1",
@@ -620,6 +678,16 @@ class DynamicEntityManagerTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual([entity.unique_id for entity in desired], ["device-123_restart_dropbear"])
         self.assertIsInstance(desired[0].create(), CompanionServiceRestartButton)
+
+    async def test_wifi_power_save_switch_only_with_a_wifi_interface(self) -> None:
+        entry = _MockEntry()
+        manager = DynamicEntityManager(MagicMock(), entry, _coordinator(), entry.runtime_data.client)
+
+        self.assertEqual(manager._desired_entities(_state()), ())
+
+        desired = manager._desired_entities(_state(wifi_power_save=True))
+        self.assertEqual([entity.unique_id for entity in desired], ["device-123_wifi_power_save"])
+        self.assertIsInstance(desired[0].create(), CompanionWiFiPowerSaveSwitch)
 
     async def test_reconciles_entrypoint_capability_changes_and_readd(self) -> None:
         entry = _MockEntry()

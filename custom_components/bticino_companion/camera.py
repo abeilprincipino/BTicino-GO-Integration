@@ -46,6 +46,7 @@ class CompanionEntrypointCamera(CompanionAvailabilityMixin, CoordinatorEntity[Co
     """Expose one Companion WebRTC camera per stream-capable entrypoint."""
 
     _attr_has_entity_name = True
+    _requires_intercom = True
     _attr_force_update = True
     _attr_icon = "mdi:video"
     _attr_supported_features = CameraEntityFeature.STREAM
@@ -123,8 +124,10 @@ class CompanionEntrypointCamera(CompanionAvailabilityMixin, CoordinatorEntity[Co
             ),
             # Every lock of this intercom, in the Companion's order: the card
             # offers one button each, not just this camera's own entrypoint.
+            # "camera" marks the locks of entrypoints with a camera of their
+            # own, whose button the card leaves to that camera's card.
             "bticino_unlocks": [
-                {"id": item.id, "label": item.label or item.id}
+                {"id": item.id, "label": item.label or item.id, "camera": bool(item.capabilities.stream)}
                 for item in (state.entrypoints if state else ())
                 if item.capabilities.unlock
             ],
@@ -154,12 +157,21 @@ class CompanionEntrypointCamera(CompanionAvailabilityMixin, CoordinatorEntity[Co
 
         return [
             {
+                # The file name: what card_delete_ring_clip takes back.
+                "id": clip.path.name,
                 "recorded_at": clip.recorded_at.isoformat(),
                 "url": sign(clip.path),
                 "poster_url": sign(clip.poster) if clip.poster else None,
             }
             for clip in await archive.async_list(self._entrypoint_id, limit)
         ]
+
+    async def async_handle_card_delete_ring_clip(self, clip_id: str) -> None:
+        """Delete one archived ring clip of this entrypoint."""
+        archive = getattr(self._entry.runtime_data, "clip_archive", None)
+        if archive is None:
+            raise ValueError("Ring clips are not archived")
+        await archive.async_delete(self._entrypoint_id, clip_id)
 
     async def async_handle_async_webrtc_offer(
         self, offer_sdp: str, session_id: str, send_message: WebRTCSendMessage

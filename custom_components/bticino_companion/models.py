@@ -170,6 +170,7 @@ class CompanionState:
     entrypoints: tuple[Entrypoint, ...] = ()
     muted: bool = False
     voicemail_enabled: bool | None = None
+    wifi_power_save: bool | None = None
     reboot_enabled: bool = False
     services: tuple[SystemService, ...] = ()
     update: UpdateInfo = UpdateInfo()
@@ -177,6 +178,10 @@ class CompanionState:
     firmware: str | None = None
     hardware: str | None = None
     diagnostics: Diagnostics = Diagnostics()
+    # Why the intercom firmware does not answer ("firmware_reload",
+    # "unreachable"); None while it does, and from a Companion that does not
+    # report it.
+    intercom_unavailable: str | None = None
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> "CompanionState":
@@ -202,6 +207,7 @@ class CompanionState:
         diagnostics = Diagnostics.from_dict(mapping_at(payload, "diagnostics"))
         update_payload = mapping_at(system_control, "update") or mapping_at(system, "update")
         services_payload = mapping_at(system_control, "services") or mapping_at(system, "services")
+        wifi = mapping_at(system_control, "wifi")
         entrypoints = _entrypoints(payload)
         return cls(
             revision=revision if isinstance(revision, int) else 0,
@@ -214,6 +220,7 @@ class CompanionState:
             entrypoints=entrypoints,
             muted=bool(audio.get("muted", payload.get("muted", False))),
             voicemail_enabled=_optional_bool(voicemail.get("enabled", payload.get("voicemail_enabled"))),
+            wifi_power_save=_optional_bool(wifi.get("power_save")),
             reboot_enabled=bool(system_control.get("reboot_enabled", system.get("reboot_enabled", False))),
             services=_services(services_payload),
             update=UpdateInfo(
@@ -231,6 +238,7 @@ class CompanionState:
             firmware=diagnostics.firmware or _optional_string(device.get("firmware", payload.get("firmware"))),
             hardware=diagnostics.hardware or _optional_string(device.get("hardware", payload.get("hardware"))),
             diagnostics=diagnostics,
+            intercom_unavailable=_optional_string(payload.get("intercom_unavailable")),
         )
 
 

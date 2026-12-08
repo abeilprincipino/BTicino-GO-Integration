@@ -132,11 +132,13 @@ name: Front Door
 | `camera` | yes | The companion camera entity of the entrypoint to show. |
 | `name` | no | Card title. Defaults to the camera's friendly name. |
 | `clips` | no | Number of recent ring clips shown under the controls, 0–50 (default 10). 0 hides them. |
-| `unlocks` | no | Per-lock overrides, keyed by entrypoint id: `icon`, `name` (button tooltip) and `hide: true`. |
+| `unlocks` | no | Per-lock overrides, keyed by entrypoint id: `icon`, `name` (button tooltip) and `hide`. |
 
-The card shows one unlock button for every entrypoint of the intercom that can unlock, not only
-the camera's own, in the order the Companion lists them. Each defaults to `mdi:lock-open` and the
-entrypoint label:
+The card shows one unlock button for the camera's own entrypoint and for every other entrypoint of
+the intercom that can unlock but has no camera (lights, a gate), in the order the Companion lists
+them. The lock of another entrypoint with a camera is left to that camera's card, so a card never
+opens a door it does not show; `hide: false` adds it back, `hide: true` hides any lock. Each
+defaults to `mdi:lock-open` and the entrypoint label:
 
 ```yaml
 type: custom:bticino-go-intercom-card
@@ -154,6 +156,11 @@ unlocks:
 What the card does:
 
 - Shows the latest snapshot while idle.
+- **Intercom unavailable**: while the intercom firmware restarts (for example the reload that
+  follows a ringer unmute, about 25 s) or the Companion cannot reach it, the doors, cameras, ringer,
+  voicemail and Ringing sensor are unavailable in Home Assistant, and the card shows "Intercom
+  unavailable" without call or unlock buttons. Needs a Companion that reports
+  `intercom_unavailable`; with an older one, nothing changes.
 - **Live view** (green phone button): opens a WebRTC session through Home Assistant and shows the
   live video with audio.
 - **Incoming call**: shows a ringing overlay and a muted ringing preview. The green button answers
@@ -224,6 +231,25 @@ the call is answered or declined once the card has loaded, exactly as with its b
 opened after the call stopped ringing (answered elsewhere, declined, timed out) does nothing. The
 parameter is removed from the address once read, so reloading the page does not act again.
 
+To decline without opening the app, call the action `bticino_companion.hangup_call` from a
+notification action instead. It declines the ringing call (or ends the one in progress) and closes
+it on the intercom bus, like the intercom's hang-up key, so the next ring is not answered with
+*busy*. It does nothing when no call is up. With several Companions, set `config_entry_id`.
+
+```yaml
+automation:
+  - alias: Decline the doorbell from a notification
+    triggers:
+      - trigger: event
+        event_type: mobile_app_notification_action
+        event_data:
+          action: DECLINE_DOORBELL
+    actions:
+      - action: bticino_companion.hangup_call
+```
+
+The notification then carries `- action: DECLINE_DOORBELL` / `title: Decline` among its actions.
+
 ## Ring clips
 
 On every doorbell ring the Companion records the first 15 seconds of video, also when nobody
@@ -240,7 +266,9 @@ answers and no card is open. The recording stops early when someone answers.
   offline at the ring, the clip is downloaded when it reconnects, unless another ring replaced it.
 - **Retention:** Settings › Devices & services › BTicino Companion › Configure › *Ring clip
   retention (days)*. Default 30; 0 keeps clips forever.
-- The intercom card shows the latest clips under its controls; tap one to play it. Set
+- The intercom card shows the latest clips under its controls; tap one to play it, and use the
+  trash button in the player to delete it (with its thumbnail). A deleted clip is not downloaded
+  again from the intercom, also after a restart. Set
   `clips: 0` to hide them, or another number up to 50:
 
   ```yaml

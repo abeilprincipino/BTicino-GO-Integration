@@ -12,6 +12,7 @@ const CARD_STYLES = `
   .live { display: grid; inset: 0; place-items: center; position: absolute; }
   .playback { background: #111; display: grid; inset: 0; place-items: center; position: absolute; z-index: 1; }
   .live img, .live video { width: 100%; height: 100%; object-fit: cover; } .placeholder { color: #aaa; } .hidden { display: none !important; }
+  .unavailable-overlay { align-items: center; background: rgba(0,0,0,.65); color: #fff; display: flex; flex-direction: column; gap: 6px; inset: 0; justify-content: center; padding: 16px; position: absolute; text-align: center; } .unavailable-overlay .hint { font-size: 12px; opacity: .8; }
   .ring-overlay { align-items: center; background: rgba(0,0,0,.55); color: #fff; display: flex; flex-direction: column; gap: 8px; inset: 0; justify-content: center; position: absolute; }
   .ring-pulse { animation: pulse 1.2s ease-in-out infinite; background: #f9a825; border-radius: 50%; height: 20px; width: 20px; } .ring-label { font-size: 16px; font-weight: 600; }
   .controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; padding: 14px; } .controls button { align-items: center; border: 0; border-radius: 50%; color: #fff; cursor: pointer; display: flex; height: 52px; justify-content: center; width: 52px; } .controls button:disabled { cursor: not-allowed; opacity: .4; } .controls button ha-icon { --mdc-icon-size: 26px; }
@@ -20,7 +21,9 @@ const CARD_STYLES = `
   .playback-bar { align-items: center; background: linear-gradient(rgba(0,0,0,.6), transparent); color: #fff; display: flex; font-size: 13px; font-weight: 500; justify-content: space-between; left: 0; padding: 8px 8px 22px 14px; pointer-events: none; position: absolute; right: 0; top: 0; }
   .round { align-items: center; background: rgba(0,0,0,.5); border: 0; border-radius: 50%; color: #fff; cursor: pointer; display: flex; justify-content: center; pointer-events: auto; }
   .round:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-  .playback-close { height: 36px; width: 36px; } .playback-close ha-icon { --mdc-icon-size: 20px; }
+  .playback-actions { display: flex; gap: 8px; }
+  .playback-close, .playback-delete { height: 36px; width: 36px; } .playback-close ha-icon, .playback-delete ha-icon { --mdc-icon-size: 20px; }
+  .playback-delete:disabled { cursor: progress; opacity: .5; }
   .replay { height: 56px; position: absolute; width: 56px; } .replay ha-icon { --mdc-icon-size: 30px; }
   .playback-error { align-items: center; color: #ddd; display: flex; flex-direction: column; font-size: 14px; gap: 8px; position: absolute; } .playback-error ha-icon { --mdc-icon-size: 32px; }
   .clips { border-top: 1px solid var(--divider-color); padding: 4px 14px 14px; }
@@ -393,7 +396,7 @@ class BTicinoGoIntercomCard extends HTMLElement {
     // Muted for autoplay: the clip has no audio anyway.
     layer.innerHTML = `
       <video controls autoplay playsinline muted preload="auto"${poster} src="${this._escape(this._hass.hassUrl(clip.url))}"></video>
-      <div class="playback-bar"><span>${this._escape(day)} · ${this._escape(time)}</span><button class="round playback-close" title="Close" aria-label="Close clip"><ha-icon icon="mdi:close"></ha-icon></button></div>
+      <div class="playback-bar"><span>${this._escape(day)} · ${this._escape(time)}</span><div class="playback-actions">${clip.id ? `<button class="round playback-delete" title="Delete" aria-label="Delete clip"><ha-icon icon="mdi:delete"></ha-icon></button>` : ""}<button class="round playback-close" title="Close" aria-label="Close clip"><ha-icon icon="mdi:close"></ha-icon></button></div></div>
       <button class="round replay hidden" title="Replay" aria-label="Replay clip"><ha-icon icon="mdi:replay"></ha-icon></button>
       <div class="playback-error hidden"><ha-icon icon="mdi:video-off"></ha-icon><span>Clip unavailable</span></div>`;
     layer.classList.remove("hidden");
@@ -415,6 +418,32 @@ class BTicinoGoIntercomCard extends HTMLElement {
       video.play().catch(() => {});
     });
     layer.querySelector(".playback-close").addEventListener("click", () => this._closePlayback());
+    const remove = layer.querySelector(".playback-delete");
+    remove?.addEventListener("click", () => this._deleteClip(clip, remove));
+  }
+
+  // Deletes the clip in the player, after a confirmation. A clip from an older
+  // integration has no id and no delete button.
+  async _deleteClip(clip, button) {
+    const { day, time } = this._clipLabel(clip.recorded_at);
+    if (!window.confirm(`Delete the ring clip of ${day} ${time}?`)) return;
+    button.disabled = true;
+    try {
+      await this._send("bticino_companion/card_delete_ring_clip", { clip_id: clip.id });
+    } catch (err) {
+      button.disabled = false;
+      // Clip errors never mix with call errors: Home Assistant shows a toast.
+      this.dispatchEvent(new CustomEvent("hass-notification", {
+        detail: { message: `Unable to delete the clip: ${err?.message || err}` },
+        bubbles: true,
+        composed: true,
+      }));
+      return;
+    }
+    this._clips = this._clips.filter((item) => item.id !== clip.id);
+    if (this._playing === clip.recorded_at) this._closePlayback();
+    else this._renderClips();
+    this._loadClips().catch(() => {});
   }
 
   _closePlayback() {
@@ -586,7 +615,9 @@ class BTicinoGoIntercomCard extends HTMLElement {
         this._attachVideo();
       };
       pc.onicecandidate = ({ candidate }) => {
-        if (!candidate) return;
+        // Some browsers (Firefox) end gathering with an empty candidate instead
+        // of null. It carries nothing to send, and the companion rejects it.
+        if (!candidate?.candidate) return;
         const payload = this._candidatePayload(candidate);
         if (this._offerAccepted) {
           this._sendCandidate(payload).catch((err) => {
@@ -636,7 +667,11 @@ class BTicinoGoIntercomCard extends HTMLElement {
       await pc.setRemoteDescription({ type: "answer", sdp: response.answer_sdp });
       if (this._sessionId !== sessionId) return;
       this._remoteCandidates.splice(0).forEach((candidate) => this._addRemoteCandidate(pc, candidate));
-      await Promise.all(this._queuedCandidates.splice(0).map((candidate) => this._sendCandidate(candidate)));
+      // As for a candidate trickled later, one the companion rejects is not a
+      // failed session: the others may already have connected it.
+      await Promise.all(this._queuedCandidates.splice(0).map((candidate) => this._sendCandidate(candidate).catch((err) => {
+        console.warn("bticino-go-intercom-card: failed to send ICE candidate", err);
+      })));
       if (this._sessionId !== sessionId) return;
       this._attachVideo();
     } catch (err) {
@@ -686,11 +721,20 @@ class BTicinoGoIntercomCard extends HTMLElement {
   // One button per lock of the intercom, as the camera lists them, with the
   // card's icon, name and hide overrides. A camera from an older integration
   // has no list: it keeps the single button for its own entrypoint.
+  // The lock of another entrypoint with a camera of its own belongs on that
+  // camera's card: a second door button here is easy to press by mistake,
+  // opening a door the card does not show. hide: false shows it anyway.
   _unlockButtons() {
-    const listed = this._cameraState()?.attributes?.bticino_unlocks;
+    const attributes = this._cameraState()?.attributes;
+    const listed = attributes?.bticino_unlocks;
     if (!Array.isArray(listed)) return [{ id: "", name: "Unlock", icon: "mdi:lock-open" }];
+    const own = attributes.bticino_entrypoint_id;
+    const shown = (item) => {
+      const hide = this._config.unlocks[item.id]?.hide;
+      return hide === undefined ? item.id === own || !item.camera : !hide;
+    };
     return listed
-      .filter((item) => item && item.id && !this._config.unlocks[item.id]?.hide)
+      .filter((item) => item && item.id && shown(item))
       .map((item) => {
         const custom = this._config.unlocks[item.id] || {};
         return { id: item.id, name: custom.name || item.label || item.id, icon: custom.icon || "mdi:lock-open" };
@@ -873,7 +917,14 @@ class BTicinoGoIntercomCard extends HTMLElement {
     // A ringing SIP call can be refused. The companion answers it 603 Decline,
     // which ends every fork of the doorbell call, the indoor unit's included.
     const canDecline = this._canAnswer() && !canEnd;
-    const status = this._leftForElsewhere && inCall
+    // The camera is unavailable while the intercom firmware restarts (the
+    // reload after a ringer unmute) or the Companion is unreachable. Its
+    // attributes, the lock list included, are gone then: offer no button
+    // that could only fail, and say why.
+    const unavailable = this._cameraState()?.state === "unavailable";
+    const status = unavailable
+      ? ["Unavailable", "idle"]
+      : this._leftForElsewhere && inCall
       ? ["In a call on another device", "active"]
       : this._elsewhereUntil
       ? ["Answered elsewhere", "idle"]
@@ -897,13 +948,14 @@ class BTicinoGoIntercomCard extends HTMLElement {
         <img class="${active || !snapshot ? "hidden" : ""}" src="${this._escape(snapshot)}" alt="${this._escape(name)}" />
         <div class="placeholder ${active || snapshot ? "hidden" : ""}">No snapshot available</div>
         <video class="${this._connected && this._videoFlowing ? "" : "hidden"}" playsinline autoplay></video>
-        <div class="ring-overlay ${ringing && !active ? "" : "hidden"}"><div class="ring-pulse"></div><div class="ring-label">${this._escape(entrypoint)}</div><div>Incoming call</div></div>`;
+        <div class="ring-overlay ${ringing && !active ? "" : "hidden"}"><div class="ring-pulse"></div><div class="ring-label">${this._escape(entrypoint)}</div><div>Incoming call</div></div>
+        <div class="unavailable-overlay ${unavailable ? "" : "hidden"}"><ha-icon icon="mdi:timer-sand"></ha-icon><div>Intercom unavailable</div><div class="hint">It is restarting or unreachable. The controls come back when it answers.</div></div>`;
     root.querySelector(".bottom").innerHTML = `<div class="controls">
-        <button class="call ${(active && !this._preview) || (ringing && !canAnswer) || (this._leftForElsewhere && inCall) ? "hidden" : ""}" title="${canAnswer ? "Answer" : "Start live view"}"><ha-icon icon="mdi:phone"></ha-icon></button>
+        <button class="call ${unavailable || (active && !this._preview) || (ringing && !canAnswer) || (this._leftForElsewhere && inCall) ? "hidden" : ""}" title="${canAnswer ? "Answer" : "Start live view"}"><ha-icon icon="mdi:phone"></ha-icon></button>
         <button class="decline ${canDecline ? "" : "hidden"}" title="Decline" aria-label="Decline call"><ha-icon icon="mdi:phone-hangup"></ha-icon></button>
         <button class="end ${canEnd ? "" : "hidden"}" title="${inCall ? "Hang up" : "End live view"}"><ha-icon icon="mdi:phone-hangup"></ha-icon></button>
         <button class="mute ${this._connected && this._micTrack ? "" : "hidden"}" title="${this._muted ? "Unmute" : "Mute"}"><ha-icon icon="${this._muted ? "mdi:microphone-off" : "mdi:microphone"}"></ha-icon></button>
-        ${this._unlockButtons().map((unlock) => `<button class="unlock" data-entrypoint="${this._escape(unlock.id)}" title="${this._escape(unlock.name)}" aria-label="${this._escape(unlock.name)}"><ha-icon icon="${this._escape(unlock.icon)}"></ha-icon></button>`).join("")}
+        ${(unavailable ? [] : this._unlockButtons()).map((unlock) => `<button class="unlock" data-entrypoint="${this._escape(unlock.id)}" title="${this._escape(unlock.name)}" aria-label="${this._escape(unlock.name)}"><ha-icon icon="${this._escape(unlock.icon)}"></ha-icon></button>`).join("")}
        </div><div class="error ${this._error ? "" : "hidden"}">${this._escape(this._error)}</div>`;
     this.shadowRoot.querySelector(".call")?.addEventListener("click", () => (canAnswer ? this._answer() : this._start()));
     this.shadowRoot.querySelector(".decline")?.addEventListener("click", () => this._hangup());
